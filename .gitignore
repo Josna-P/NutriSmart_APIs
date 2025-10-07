@@ -1,0 +1,45 @@
+# ------------------------------------
+# 1. GitHub/Security Exclusion (Crucial for your current problem)
+# ------------------------------------
+
+# Explicitly ignore the Firebase/GCP Admin SDK file by name
+# You MUST include the full name of the file flagged by GitHub:
+nutrismart-c9160-firebase-adminsdk-fbsvc-739f01a964.json
+
+# General rules for secrets and config files:
+*.env
+.env
+.json
+.DS_Store # Mac operating system junk files
+.vscode/ # VS Code settings
+.idea/   # JetBrains IDEs (IntelliJ, WebStorm, etc.)
+.history/ # VS Code local history
+
+# ------------------------------------
+# 2. Node.js / NPM / Dependencies
+# ------------------------------------
+
+# Dependency directory
+/node_modules
+
+# Logs
+npm-debug.log
+yarn-error.log
+lerna-debug.log
+
+# Build outputs
+/dist
+/build
+/out
+/coverage
+
+# NPM Package Lock (usually kept, but often listed as a reminder)
+# package-lock.json # Keep this file usually, unless you are using Yarn/Pnpm exclusively
+# yarn.lock         # Keep this file usually, unless you are using NPM exclusively
+
+# ------------------------------------
+# 3. Operating System Files
+# ------------------------------------
+*~
+# Thumbnails and hidden files on various systems
+Thumbs.db
