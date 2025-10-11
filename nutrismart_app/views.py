@@ -4,19 +4,29 @@ from rest_framework import status
 from firebase_admin import firestore
 from django.conf import settings
 import json
-import os
 from .gemini_client import get_ai_response
 from django.contrib.auth.models import AnonymousUser
+from rest_framework.permissions import IsAuthenticated
+import firebase_admin
 
-# Initialize Firestore client
-db = firestore.client()
+# Helper function to safely get the Firestore client
+def get_firestore_client():
+    # Only returns the client if the Firebase Admin SDK is initialized
+    if firebase_admin._apps:
+        return firestore.client()
+    return None
+
 
 class ChatAPIView(APIView):
     """
-    Handles conversational AI interaction, fetching user context from Firestore
-    and conditionally requiring authentication for personalization/updates.
+    Handles conversational AI interaction. Authenticates user if possible, 
+    but allows unauthenticated chat for introductory experience.
     """
     def post(self, request):
+        db = get_firestore_client()
+        if not db:
+            return Response({"error": "Server initialization failed (Firebase)."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
         user_message = request.data.get('message')
         chat_history = request.data.get('history', [])
         
@@ -24,9 +34,8 @@ class ChatAPIView(APIView):
         is_authenticated = request.user.is_authenticated and not isinstance(request.user, AnonymousUser)
         
         if is_authenticated:
-            user_id = request.user.username  # We store UID in the username field
+            user_id = request.user.username  # Firebase UID stored in username field
         else:
-            # For unauthenticated users, we cannot access private Firestore data.
             user_id = "ANONYMOUS_USER"
 
         if not user_message:
@@ -38,7 +47,6 @@ class ChatAPIView(APIView):
 
         if is_authenticated:
             try:
-                # Construct base reference for the user's private data
                 app_id = getattr(settings, 'APP_ID', 'default-app-id')
                 user_doc_ref = db.collection(u'artifacts').document(app_id).collection(u'users').document(user_id)
                 
@@ -63,10 +71,10 @@ class ChatAPIView(APIView):
         if error:
             return Response({"error": ai_text, "details": error}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
-        # 4. Process AI Response for Inventory Update Command
+        # 4. Process AI Response for Inventory Update Command (Only if Authenticated)
         update_command = None
         
-        if ai_text and ai_text.startswith("INVENTORY_UPDATE:"):
+        if ai_text and ai_text.startswith("INVENTORY_UPDATE:") and is_authenticated:
             try:
                 command_line = ai_text.split('\n')[0]
                 _, item_name, quantity = command_line.split(':', 2)
@@ -75,7 +83,7 @@ class ChatAPIView(APIView):
             except (IndexError, ValueError) as e:
                 print(f"Failed to parse INVENTORY_UPDATE command in response: {ai_text}. Error: {e}")
 
-        # 5. Update Inventory in Firestore (Only if Authenticated)
+        # 5. Update Inventory in Firestore (Only if command and authentication are present)
         if update_command and is_authenticated:
             try:
                 item = update_command['item']
@@ -91,3 +99,41 @@ class ChatAPIView(APIView):
             "inventory_update": update_command,
             "requires_auth": not is_authenticated # Tell the frontend if they need to sign in
         }, status=status.HTTP_200_OK)
+
+
+class ProfileAPIView(APIView):
+    """
+    Handles secure saving of the user's nutritional profile data in Firestore.
+    Requires authentication.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        db = get_firestore_client()
+        if not db:
+            return Response({"error": "Server initialization failed (Firebase)."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        # We ensure the user is authenticated by the time we reach this point
+        user_id = request.user.username  # Firebase UID stored in username field
+        profile_data = request.data.get('profile')
+
+        if not profile_data:
+            return Response({"error": "Profile data field is required."}, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Simple validation: ensure it's a JSON object
+        if not isinstance(profile_data, dict):
+             return Response({"error": "Profile data must be a dictionary (JSON object)."}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            # Construct document reference path: artifacts/{appId}/users/{userId}/profile/nutritional_goals
+            app_id = getattr(settings, 'APP_ID', 'default-app-id')
+            profile_doc_ref = db.collection(u'artifacts').document(app_id).collection(u'users').document(user_id).collection(u'profile').document(u'nutritional_goals')
+            
+            # Save the profile data securely
+            profile_doc_ref.set(profile_data)
+
+            return Response({"success": "Nutritional profile saved successfully."}, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            print(f"Profile Save Error for user {user_id}: {e}")
+            return Response({"error": "Failed to save profile data to Firestore."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
